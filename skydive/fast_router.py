@@ -28,6 +28,7 @@ class ReflexResult:
     spoken_reply: str = ""
     elapsed_ms: int = 0
     ok: bool = True
+    needs_speech: bool = False
     raw: Optional[dict[str, Any]] = None
 
 
@@ -114,16 +115,25 @@ class LocalReflexRouter:
                 spoken_reply=info.spoken_reply,
                 elapsed_ms=info.elapsed_ms,
                 ok=info.ok,
+                needs_speech=True,
                 raw=info.raw,
             )
+
+        # Normalize compound "打开浏览器，打开4399" / "用浏览器打开B站" -> "打开4399"
+        s = re.sub(
+            r"^(?:打开|启动|用)\s*(?:默认)?(?:浏览器|edge|chrome|谷歌浏览器)\s*[，,、\s]*(?:并|然后|再去|去)?\s*(?:打开|访问|进入|上)\s*",
+            "打开",
+            s,
+            flags=re.I,
+        ).strip()
 
         if _is_multi_step(s):
             return ReflexResult(matched=False)
 
         # ---- 1. Volume & Media Controls (~4ms) ----
-        m_vol_set = re.match(r"^(?:音量|声音)?(?:调到|设为|设置到|开到|改到|调整到)\s*([0-9一二两三四五六七八九十百%百分之]+)$", s)
+        m_vol_set = re.match(r"^(?:电脑|系统)?(?:音量|声音)?(?:调到|设为|设置到|开到|改到|调整到|调成)\s*([0-9一二两三四五六七八九十百%百分之]+)$", s)
         if not m_vol_set:
-            m_vol_set = re.match(r"^(?:把)?(?:音量|声音)(?:调到|设为|设置到|开到|调成)\s*([0-9一二两三四五六七八九十百%百分之]+)$", s)
+            m_vol_set = re.match(r"^(?:把)?(?:电脑|系统)?(?:音量|声音)(?:调到|设为|设置到|开到|调成)\s*([0-9一二两三四五六七八九十百%百分之]+)$", s)
         if m_vol_set:
             val = parse_cn_int(m_vol_set.group(1))
             if val is not None and 0 <= val <= 100:
@@ -151,7 +161,7 @@ class LocalReflexRouter:
         if re.match(r"^(?:现在)?(?:音量|声音)(?:是多少|多大|多少)$", s):
             res = control_media_or_volume("get")
             v = res.get("volume", 0)
-            return self._done("volume_media", f"查询音量={v}%", f"当前音量百分之{v}", res, t0)
+            return self._done("volume_media", f"查询音量={v}%", f"当前音量百分之{v}", res, t0, needs_speech=True)
 
         if re.match(r"^(?:暂停|暂停播放|继续播放|播放音乐|暂停音乐|播放暂停)$", s):
             res = control_media_or_volume("play_pause")
@@ -201,7 +211,7 @@ class LocalReflexRouter:
         if re.match(r"^(?:现在)?(?:几点|几点钟|什么时间)(?:了)?$|^(?:当前时间|报时)$", s):
             now = datetime.datetime.now()
             reply = f"现在是{now.hour}点{now.minute:02d}分"
-            return self._done("system_action", "报时", reply, {"ok": True, "time": reply}, t0)
+            return self._done("system_action", "报时", reply, {"ok": True, "time": reply}, t0, needs_speech=True)
 
         if re.match(r"^(?:锁屏|锁定电脑|锁定屏幕)$", s):
             import ctypes
@@ -306,7 +316,14 @@ class LocalReflexRouter:
         return ReflexResult(matched=False)
 
     @staticmethod
-    def _done(tool: str, summary: str, spoken: str, res: dict[str, Any], t0: float) -> ReflexResult:
+    def _done(
+        tool: str,
+        summary: str,
+        spoken: str,
+        res: dict[str, Any],
+        t0: float,
+        needs_speech: bool = False,
+    ) -> ReflexResult:
         ms = int((time.perf_counter() - t0) * 1000)
         ok = bool(res.get("ok", True))
         return ReflexResult(
@@ -316,5 +333,6 @@ class LocalReflexRouter:
             spoken_reply=spoken if ok else f"操作失败：{str(res.get('error', ''))[:20]}",
             elapsed_ms=ms,
             ok=ok,
+            needs_speech=(needs_speech or not ok),
             raw=res,
         )

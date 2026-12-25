@@ -9,7 +9,7 @@
    - 纯白极简浅色 UI 内嵌于 Antigravity 对话右侧栏（`+` → `SkyDive 语音`）与左侧导航栏，并配备常驻自愈守护线程，音频设备拔插或网络波动时自动无感重连。
 
 2. **三层极速响应架构（0.2 秒 – 秒级直达）**
-   - **本地常驻离线中文识别（~110 ms）**：预热 Windows 内置 `System.Speech` 中文识别引擎，零外网延迟。
+   - **本地高精度离线中文识别（SenseVoice-Small int8 ONNX，~100 ms）**：采用阿里 FunASR `SenseVoice-Small` 量化模型（`sherpa-onnx` 纯 CPU 推理，零外网延迟、零 API Key），自带音频去直流偏置、弱音自动增益与松键 140ms 尾音保护，支持普通话及中英混读（如“打开B站搜罗翔”、“打开浏览器搜索学在西电网页”），模型未下载时自动回退 Windows 系统识别。
    - **Tier-0 本地毫秒反射（< 25 ms）**（[skydive/fast_router.py](skydive/fast_router.py)）：打开应用/网站、浏览器/B站/百度/知乎/淘宝搜索（如“打开浏览器搜索学在西电网页”）、精准调音量/切歌、窗口最大化/最小化/左右分屏/切换、快捷键、打字、报时、锁屏、截屏。
    - **Tier-0.5 实时信息直查（~80–150 ms）**（[skydive/fast_info.py](skydive/fast_info.py)）：国内 80+ 城市免地理编码直查今明后天天气（含 Open-Meteo 全球兜底与 10 分钟缓存）、日期/星期查询、口算算术、电脑电量与内存状态。
    - **Tier-1 UIA / Tier-2 视觉 + Antigravity AI**：复杂屏幕理解、代码排查、多步软件操作直连 Antigravity 对话执行并语音播报结果。

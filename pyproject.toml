@@ -16,4 +16,5 @@ dependencies = [
     "uiautomation>=2.0.18",
     "edge-tts>=7.0.0",
     "miniaudio>=1.60",
+    "sherpa-onnx>=1.10.0",
 ]

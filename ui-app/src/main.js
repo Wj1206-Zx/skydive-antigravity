@@ -6,6 +6,7 @@ let state = null;
 let devicesLoaded = false;
 let activeTab = 'control';
 let canSendMessage = false;
+const viewId = `v_${Math.random().toString(36).slice(2, 10)}`;
 let pollTimer = null;
 let pollInFlight = false;
 let consecutiveErrors = 0;
@@ -117,8 +118,11 @@ function renderStatus(snap) {
   omBtn.classList.toggle('pill-on', orbMode !== 'off');
 
   const muteBtn = $('pill-mute');
-  muteBtn.textContent = cfg.tts_muted ? '🔇 已静音' : '🔊 语音播报';
-  muteBtn.classList.toggle('pill-warn', !!cfg.tts_muted);
+  const rp = cfg.reply_policy || (cfg.tts_muted ? 'silent' : 'smart');
+  const rpMap = { smart: '🤫 智能静默', always: '🔊 全程播报', silent: '🔇 纯静默' };
+  muteBtn.textContent = rpMap[rp] || rpMap.smart;
+  muteBtn.classList.toggle('pill-on', rp === 'smart');
+  muteBtn.classList.toggle('pill-warn', rp === 'silent');
 
   if (snap.preview_status) {
     $('preview-status').textContent = snap.preview_status;
@@ -196,6 +200,7 @@ function renderSettingsControls(snap) {
   if (curKeyId) pttSel.value = curKeyId;
 
   $('set-rate').value = cfg.tts_rate || '+12%';
+  if ($('set-reply-policy')) $('set-reply-policy').value = cfg.reply_policy || (cfg.tts_muted ? 'silent' : 'smart');
   $('set-voice-mode').value = cfg.voice_mode || 'ptt';
   $('set-orb-mode').value = cfg.gemini_orb_mode || 'always';
   $('set-reflex').checked = cfg.local_reflex_enabled !== false;
@@ -228,20 +233,17 @@ function renderSettingsControls(snap) {
 async function processPendingDispatches(snap) {
   const list = snap?.pending_dispatches || [];
   if (!list.length) return;
+  // Unbound views (e.g. Left Sidebar Global View) must NOT ack/steal dispatches meant for a bound Aux Pane!
+  if (!canSendMessage) return;
   for (const item of list) {
     if (inFlightDispatches.has(item.id)) continue;
     inFlightDispatches.add(item.id);
     try {
-      if (canSendMessage) {
-        await callAppTool('app_ack_dispatch', { dispatch_id: item.id, reset_status: false });
-        await app.sendMessage({
-          role: 'user',
-          content: [{ type: 'text', text: item.prompt }],
-        });
-      } else {
-        await callAppTool('app_ack_dispatch', { dispatch_id: item.id, reset_status: true });
-        $('surface-notice').classList.remove('hidden');
-      }
+      await callAppTool('app_ack_dispatch', { dispatch_id: item.id, reset_status: false });
+      await app.sendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: item.prompt }],
+      });
     } catch (err) {
       console.error('Dispatch to Antigravity failed:', err);
     } finally {
@@ -257,6 +259,7 @@ async function refreshState(includeDevices = false) {
     const snap = await callAppTool('app_get_state', {
       include_devices: includeDevices,
       can_send_message: canSendMessage,
+      view_id: viewId,
     });
     if (snap) {
       consecutiveErrors = 0;
@@ -379,7 +382,10 @@ function bindEvents() {
   });
 
   $('pill-mute').addEventListener('click', () => {
-    persistSetting({ tts_muted: !state?.config?.tts_muted });
+    const order = ['smart', 'always', 'silent'];
+    const cur = state?.config?.reply_policy || 'smart';
+    const nxt = order[(order.indexOf(cur) + 1) % order.length];
+    persistSetting({ reply_policy: nxt });
   });
 
   $('pill-stop').addEventListener('click', async () => {
@@ -394,6 +400,7 @@ function bindEvents() {
 
   // Settings live eager-save listeners
   $('set-voice').addEventListener('change', (e) => persistSetting({ tts_voice: e.target.value }));
+  $('set-reply-policy').addEventListener('change', (e) => persistSetting({ reply_policy: e.target.value }));
   $('set-rate').addEventListener('change', (e) => persistSetting({ tts_rate: e.target.value }));
   $('set-ptt-preset').addEventListener('change', (e) => {
     const keys = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);

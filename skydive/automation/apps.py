@@ -83,6 +83,13 @@ WEBSITE_ALIASES: dict[str, str] = {
     "抖音": "https://www.douyin.com",
     "微博": "https://weibo.com",
     "豆瓣": "https://www.douban.com",
+    "4399": "https://www.4399.com",
+    "4399小游戏": "https://www.4399.com",
+    "爱奇艺": "https://www.iqiyi.com",
+    "腾讯视频": "https://v.qq.com",
+    "优酷": "https://www.youku.com",
+    "网易": "https://www.163.com",
+    "高德地图": "https://www.amap.com",
 }
 
 

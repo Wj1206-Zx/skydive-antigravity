@@ -11,6 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.json"
 VOICE_CACHE_DIR = Path(r"D:\cache\skydive\voice_previews")
 PHRASE_CACHE_DIR = Path(r"D:\cache\skydive\phrase_cache")
+STT_MODEL_DIR = Path(r"D:\cache\skydive\models")
 
 # Locked single AI engine: Antigravity only (no external API keys!)
 ANTIGRAVITY_AI_ENGINE_ID = "antigravity"
@@ -30,6 +31,8 @@ class AppConfig:
     tts_voice: str = "zh-CN-XiaoxiaoNeural"
     tts_rate: str = "+12%"
     tts_muted: bool = False
+    # "smart" (do actions silently, only speak answers/errors) | "always" | "silent"
+    reply_policy: str = "smart"
 
     # Interaction modes ("ptt" | "handsfree")
     voice_mode: str = "ptt"

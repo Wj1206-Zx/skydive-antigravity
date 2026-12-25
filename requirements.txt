@@ -10,3 +10,4 @@ comtypes>=1.4.0
 uiautomation>=2.0.18
 edge-tts>=7.0.0
 miniaudio>=1.60
+sherpa-onnx>=1.10.0

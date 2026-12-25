@@ -257,6 +257,9 @@ def _get_system_http_proxy() -> Optional[str]:
         return None
 
 
+_EDGE_TTS_PREFER_PROXY: Optional[bool] = None
+
+
 async def synthesize_edge_tts_pcm24k(
     text: str,
     voice: str = "zh-CN-XiaoxiaoNeural",
@@ -265,6 +268,7 @@ async def synthesize_edge_tts_pcm24k(
     allow_local_fallback: bool = True,
 ) -> bytes:
     """Synthesize Chinese speech and decode to 24kHz mono 16-bit PCM with cache & offline fallback."""
+    global _EDGE_TTS_PREFER_PROXY
     cleaned = _strip_markdown(text)
     if not cleaned:
         return b""
@@ -284,16 +288,20 @@ async def synthesize_edge_tts_pcm24k(
     mp3 = b""
     last_err: Optional[Exception] = None
     sys_proxy = _get_system_http_proxy()
-    attempts: list[tuple[Optional[str], float]] = [(None, 4.5)]
     if sys_proxy:
-        attempts.append((sys_proxy, 6.0))
+        if _EDGE_TTS_PREFER_PROXY is False:
+            attempts: list[tuple[Optional[str], float]] = [(None, 3.5), (sys_proxy, 5.5)]
+        else:
+            # Prefer active Windows system proxy first so Edge-TTS does not stall 4.5s on blocked direct connections
+            attempts = [(sys_proxy, 4.5), (None, 4.5)]
     else:
-        attempts.append((None, 6.0))
+        attempts = [(None, 4.5), (None, 6.0)]
 
     for idx, (proxy_url, t_lim) in enumerate(attempts):
         try:
             mp3 = await _fetch_edge_mp3(cleaned, voice=voice, rate=rate, timeout_s=t_lim, proxy=proxy_url)
             if mp3:
+                _EDGE_TTS_PREFER_PROXY = bool(proxy_url)
                 break
         except Exception as e:
             last_err = e
@@ -330,6 +338,12 @@ class VoiceSpeaker:
         self._audio = audio
         self._lock = threading.Lock()
         self._speaking_generation = 0
+        self._synthesizing = False
+
+    @property
+    def is_busy(self) -> bool:
+        """Return True while TTS is either synthesizing or actively playing audio."""
+        return self._synthesizing or self._audio.is_playing
 
     def warmup_local_tts(self) -> None:
         _LOCAL_TTS.warmup_async()
@@ -340,6 +354,7 @@ class VoiceSpeaker:
     def stop_speaking(self) -> None:
         with self._lock:
             self._speaking_generation += 1
+            self._synthesizing = False
         self._audio.flush_output()
 
     def _play_pcm(self, pcm: bytes, gen: int) -> None:
@@ -376,6 +391,7 @@ class VoiceSpeaker:
         with self._lock:
             self._speaking_generation += 1
             gen = self._speaking_generation
+            self._synthesizing = True
 
         def _worker() -> None:
             try:
@@ -396,6 +412,9 @@ class VoiceSpeaker:
             except Exception as e:
                 log.warning("Speak failed: %s", e)
             finally:
+                with self._lock:
+                    if gen == self._speaking_generation:
+                        self._synthesizing = False
                 if on_done:
                     on_done()
 

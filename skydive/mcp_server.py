@@ -46,7 +46,7 @@ from skydive.automation.uia_engine import UIAEngine
 from skydive.automation.vision import capture_screen_frame
 from skydive.automation.volume import control_media_or_volume
 from skydive.automation.win_dpi import enable_dpi_awareness
-from skydive.automation.windows import control_window, get_active_window_info
+from skydive.automation.windows import control_window, get_active_window_info, list_windows, get_active_window_info
 from skydive.config import (
     ANTIGRAVITY_AI_ENGINE_ID,
     ANTIGRAVITY_AI_ENGINE_LABEL,
@@ -123,6 +123,7 @@ class SkyDiveRuntime:
         self._feed: collections.deque[dict[str, Any]] = collections.deque(maxlen=40)
         self._pending_dispatches: collections.deque[dict[str, Any]] = collections.deque(maxlen=8)
         self._ui_can_send_message = False
+        self._bound_views: dict[str, float] = {}
 
         # Recording buffer (PTT & Hands-Free local VAD)
         self._rec_lock = threading.Lock()
@@ -188,8 +189,8 @@ class SkyDiveRuntime:
                     log.info("Audio stream inactive; auto-recovering...")
                     self.audio.start()
                     self.audio.set_capture_enabled(self.config.voice_mode == "handsfree" or self._ptt_active)
-                # 4. Keep warm offline Chinese STT worker pre-heated
-                if not self.stt._ready or (self.stt._proc is not None and self.stt._proc.poll() is not None):
+                # 4. Keep warm offline Chinese STT engine pre-heated
+                if not self.stt.is_healthy():
                     self.stt.warmup_async()
                 # 5. Prevent status from staying stuck in thinking/tool forever
                 now = time.monotonic()
@@ -237,8 +238,8 @@ class SkyDiveRuntime:
                     self._rec_max_rms = rms
             return
 
-        # Hands-Free local energy VAD
-        if self.config.echo_suppression_in_handsfree and self.audio.is_playing and rms < 0.045:
+        # Hands-Free local energy VAD (protect both active playback and in-flight TTS synthesis from low noise)
+        if self.config.echo_suppression_in_handsfree and self.speaker.is_busy and rms < 0.045:
             return
         now = time.monotonic()
         if rms >= 0.018:
@@ -284,27 +285,43 @@ class SkyDiveRuntime:
     def ptt_stop(self) -> dict[str, Any]:
         if not self._ptt_active:
             return {"ok": True, "listening": False}
-        self._ptt_active = False
         held_s = time.monotonic() - self._ptt_started_at
-        if self.config.voice_mode == "ptt":
-            self.audio.set_capture_enabled(False)
-        with self._rec_lock:
-            pcm = bytes(self._rec_buf)
-            max_rms = self._rec_max_rms
-            self._rec_buf.clear()
-
-        if held_s < 0.16 or len(pcm) < 3200:
+        if held_s < 0.16:
+            self._ptt_active = False
+            if self.config.voice_mode == "ptt":
+                self.audio.set_capture_enabled(False)
+            with self._rec_lock:
+                self._rec_buf.clear()
             self._push_feed("sys", "按键时间过短（请按住说话，说完再松开）")
             self._set_status("ready", self._ready_status_text())
             return {"ok": False, "reason": "too_short"}
 
-        if max_rms < 0.0018:
-            self._push_feed("sys", "未检测到麦克风声音（请检查麦克风开关或在设置切换输入设备）")
-            self._set_status("ready", "未检测到声音 · 请检查麦克风")
-            return {"ok": False, "reason": "silent_mic"}
-
         self._set_status("thinking", "极速识别中...", orb_caption="识别中...")
-        threading.Thread(target=self._process_recorded_audio, args=(pcm,), daemon=True).start()
+
+        # Keep recording for a brief 140ms trailing tail so releasing the hotkey early never clips the last syllable
+        def _finish_capture() -> None:
+            time.sleep(0.14)
+            self._ptt_active = False
+            if self.config.voice_mode == "ptt":
+                self.audio.set_capture_enabled(False)
+            with self._rec_lock:
+                pcm = bytes(self._rec_buf)
+                max_rms = self._rec_max_rms
+                self._rec_buf.clear()
+
+            if len(pcm) < 3200:
+                self._push_feed("sys", "录音过短（请按住说话，说完再松开）")
+                self._set_status("ready", self._ready_status_text())
+                return
+
+            if max_rms < 0.0015:
+                self._push_feed("sys", "未检测到麦克风声音（请检查麦克风开关或在设置切换输入设备）")
+                self._set_status("ready", "未检测到声音 · 请检查麦克风")
+                return
+
+            self._process_recorded_audio(pcm)
+
+        threading.Thread(target=_finish_capture, daemon=True, name="SkyDivePTTFinish").start()
         return {"ok": True, "processing": True}
 
     def _process_recorded_audio(self, pcm_16k: bytes) -> None:
@@ -316,6 +333,33 @@ class SkyDiveRuntime:
             return
         normalized = normalize_chinese_speech(raw_text) or raw_text
         self.handle_command(normalized, stt_ms=stt_ms, total_t0=t0, queue_for_ui=True)
+
+    def _capture_desktop_context(self) -> str:
+        """Capture lightweight foreground & open-window context (<5ms) so AI knows what's on screen."""
+        try:
+            active = get_active_window_info()
+            wins = list_windows()[:8]
+            parts: list[str] = []
+            if active and active.title:
+                parts.append(f"前台窗口: {active.title[:48]} ({active.process})")
+            others = [
+                f"{w.title[:28]}({w.process.removesuffix('.exe')})"
+                for w in wins
+                if not active or w.hwnd != active.hwnd
+            ][:5]
+            if others:
+                parts.append("其他打开窗口: " + "、".join(others))
+            return " | ".join(parts)
+        except Exception:
+            return ""
+
+    def _should_speak_reflex(self, rfx: Any) -> bool:
+        if self.config.tts_muted or self.config.reply_policy == "silent":
+            return False
+        if self.config.reply_policy == "always":
+            return True
+        # "smart" mode: speak ONLY for questions/answers or failures; execute actions quietly!
+        return bool(rfx.needs_speech or not rfx.ok)
 
     def handle_command(
         self,
@@ -333,7 +377,7 @@ class SkyDiveRuntime:
             self._set_status("ready", self._ready_status_text())
             return {"ok": False, "route": "empty"}
 
-        self._push_feed("user", cleaned, f"本地识别 {stt_ms}ms" if stt_ms else "文字输入")
+        self._push_feed("user", cleaned, f"{self.stt.backend_name} {stt_ms}ms" if stt_ms else "文字输入")
 
         # 1. Try ultra-fast local Tier-0 / Tier-0.5 reflex router (<25ms desktop / ~90ms weather, 0 quota!)
         if self.config.local_reflex_enabled:
@@ -341,9 +385,14 @@ class SkyDiveRuntime:
             if rfx.matched:
                 total_ms = int((time.perf_counter() - t0) * 1000)
                 badge = f"本地直达 {rfx.elapsed_ms}ms" + (f" (总 {total_ms}ms)" if stt_ms else "")
-                self._push_feed("reflex", f"{rfx.summary} -> {rfx.spoken_reply}", badge)
-                self._set_status("speaking", f"已完成：{rfx.summary}", latency=badge, orb_caption=f"› {rfx.summary}")
-                self.speak(rfx.spoken_reply)
+                if self._should_speak_reflex(rfx):
+                    self._push_feed("reflex", f"{rfx.summary} -> {rfx.spoken_reply}", badge)
+                    self._set_status("speaking", f"已完成：{rfx.summary}", latency=badge, orb_caption=f"› {rfx.summary}")
+                    self.speak(rfx.spoken_reply)
+                else:
+                    self._push_feed("reflex", f"✓ {rfx.summary}（静默完成）", badge)
+                    self._set_status("ready", self._ready_status_text(), latency=badge)
+                    self.orb.show_tool_caption(f"✓ {rfx.summary}", duration_s=1.2)
                 return {
                     "ok": rfx.ok,
                     "route": "local_reflex",
@@ -352,12 +401,20 @@ class SkyDiveRuntime:
                     "elapsed_ms": rfx.elapsed_ms,
                 }
 
-        # 2. Route exclusively to Antigravity built-in AI!
-        prompt = (
-            f"[SkyDive 语音指令] {cleaned}\n"
-            "（请立即调用 skydive 桌面工具完成操作，完成后用一句自然简短的中文回复，并调用 speak_reply 朗读给我听。）"
-        )
-        ui_bound = self._ui_can_send_message if can_send_message is None else bool(can_send_message)
+        # 2. Route exclusively to Antigravity built-in AI with live active-desktop context!
+        ctx = self._capture_desktop_context()
+        ctx_line = f"\n[当前桌面上下文] {ctx}" if ctx else ""
+        if self.config.tts_muted or self.config.reply_policy == "silent":
+            voice_rule = "静默完成操作即可，不要调用 speak_reply，文字极简回复“✓”。"
+        elif self.config.reply_policy == "always":
+            voice_rule = "完成后用一句简短自然的中文回复，并调用 speak_reply 朗读给我听。"
+        else:
+            voice_rule = (
+                "像身边懂电脑的朋友一样干脆利落：如果是打开网页/应用/点击/输入等一眼能看到结果的操作，直接静默做完，不要调用 speak_reply、文字只回“✓”；"
+                "只有在回答提问、解释信息、操作失败或需确认时才调用 speak_reply 简短开口。"
+            )
+        prompt = f"[SkyDive 语音指令] {cleaned}{ctx_line}\n（请立即调用 skydive 桌面工具完成操作。{voice_rule}）"
+        ui_bound = self.is_ui_bound() if can_send_message is None else bool(can_send_message)
         bridge_ok = is_bridge_available()
 
         # 2a. If UI is NOT bound to a conversation (Global view / left sidebar), use Antigravity ConversationService directly if available!
@@ -403,6 +460,35 @@ class SkyDiveRuntime:
             lbl = "自由对话中 · 直接开口说话" if self.config.voice_mode == "handsfree" else "就绪 · 请在对话右侧栏「+」打开以直连反重力"
             self._set_status("ready", lbl)
         return {"ok": True}
+
+    def report_ui_binding(self, can_send_message: bool, view_id: str = "") -> None:
+        """Track bound conversation views with a lease so unbound Global views never clobber Aux Panes."""
+        now = time.monotonic()
+        lease_sec = 20.0
+        vid = (view_id or "").strip()
+        with self._lock:
+            # Prune stale bound views (closed tabs)
+            stale = [k for k, ts in self._bound_views.items() if (now - ts) > lease_sec]
+            for k in stale:
+                del self._bound_views[k]
+            if can_send_message:
+                self._bound_views[vid or "__default_bound__"] = now
+            elif vid:
+                self._bound_views.pop(vid, None)
+            self._ui_can_send_message = bool(self._bound_views)
+
+    def is_ui_bound(self) -> bool:
+        now = time.monotonic()
+        lease_sec = 20.0
+        with self._lock:
+            stale = [k for k, ts in self._bound_views.items() if (now - ts) > lease_sec]
+            for k in stale:
+                del self._bound_views[k]
+            if self._bound_views:
+                self._ui_can_send_message = True
+                return True
+            self._ui_can_send_message = False
+            return False
 
     def speak(self, text: str) -> None:
         cleaned = (text or "").strip()
@@ -503,6 +589,14 @@ class SkyDiveRuntime:
         if "tts_muted" in patch:
             self.config.tts_muted = bool(patch["tts_muted"])
             self.audio.set_output_muted(self.config.tts_muted)
+            if self.config.tts_muted:
+                self.config.reply_policy = "silent"
+            elif self.config.reply_policy == "silent":
+                self.config.reply_policy = "smart"
+        if "reply_policy" in patch and patch["reply_policy"] in ("smart", "always", "silent"):
+            self.config.reply_policy = str(patch["reply_policy"])
+            self.config.tts_muted = self.config.reply_policy == "silent"
+            self.audio.set_output_muted(self.config.tts_muted)
         if "voice_mode" in patch and patch["voice_mode"] in ("ptt", "handsfree"):
             self.config.voice_mode = str(patch["voice_mode"])
             self._ptt_active = False
@@ -569,6 +663,7 @@ class SkyDiveRuntime:
                     "tts_voice": self.config.tts_voice,
                     "tts_rate": self.config.tts_rate,
                     "tts_muted": self.config.tts_muted,
+                    "reply_policy": self.config.reply_policy,
                     "voice_mode": self.config.voice_mode,
                     "gemini_orb_mode": self.config.gemini_orb_mode,
                     "show_visual_overlay": self.config.show_visual_overlay,
@@ -867,9 +962,13 @@ def desktop_system_action(action: str = "status_and_time") -> types.CallToolResu
 # ==== App-Only Tools (Visible ONLY to our Antigravity UI Panel, hidden from AI model) ====
 
 @mcp.tool(name="app_get_state", meta=APP_ONLY_META, structured_output=False)
-def app_get_state(include_devices: bool = False, can_send_message: Optional[bool] = None) -> types.CallToolResult:
+def app_get_state(
+    include_devices: bool = False,
+    can_send_message: Optional[bool] = None,
+    view_id: str = "",
+) -> types.CallToolResult:
     if can_send_message is not None:
-        runtime._ui_can_send_message = bool(can_send_message)
+        runtime.report_ui_binding(bool(can_send_message), view_id=view_id)
     snap = runtime.get_state_snapshot(include_devices=include_devices)
     return _tool_result("ok", structured=snap)
 
@@ -918,6 +1017,7 @@ def app_update_settings(
     tts_voice: Optional[str] = None,
     tts_rate: Optional[str] = None,
     tts_muted: Optional[bool] = None,
+    reply_policy: Optional[str] = None,
     voice_mode: Optional[str] = None,
     ptt_keys: Optional[list[str]] = None,
     gemini_orb_mode: Optional[str] = None,
@@ -932,6 +1032,7 @@ def app_update_settings(
         ("tts_voice", tts_voice),
         ("tts_rate", tts_rate),
         ("tts_muted", tts_muted),
+        ("reply_policy", reply_policy),
         ("voice_mode", voice_mode),
         ("ptt_keys", ptt_keys),
         ("gemini_orb_mode", gemini_orb_mode),

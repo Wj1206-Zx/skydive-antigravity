@@ -225,15 +225,23 @@ async def test_mcp_server_contract() -> None:
     r_ag = await mcp.call_tool("app_submit_command", {"text": "帮我看看屏幕上代码报错怎么修", "can_send_message": True})
     assert r_ag.structured_content["route"] == "antigravity"
     assert "[SkyDive 语音指令]" in r_ag.structured_content["dispatch"]["prompt"]
+    # Regression test: an unbound Global View polling can_send_message=False must NOT clobber a bound Aux Pane
+    await mcp.call_tool("app_get_state", {"include_devices": False, "can_send_message": True, "view_id": "aux_1"})
+    await mcp.call_tool("app_get_state", {"include_devices": False, "can_send_message": False, "view_id": "global_1"})
+    r_voice = runtime.handle_command("找官方网页点进去", stt_ms=80, queue_for_ui=False)
+    assert r_voice["route"] == "antigravity", f"Bound Aux Pane was clobbered by Global View: {r_voice}"
+    print("[PASS] Multi-view binding lease verified: Global View cannot clobber bound Aux Pane")
     # Test compound browser+search regex matching (mock webbrowser.open so test stays headless)
     import webbrowser
     _orig_open = webbrowser.open
     opened_urls: list[str] = []
     webbrowser.open = lambda u, *a, **kw: (opened_urls.append(u), True)[1]
     try:
-        r_b = router_check = runtime.reflex.try_execute("打开浏览器搜索学在西电网页")
-        assert r_b.matched and r_b.ok and opened_urls and "bing.com/search" in opened_urls[-1]
-        print(f"[PASS] Compound browser search reflex: {r_b.summary} ({r_b.elapsed_ms}ms)")
+        r_b = runtime.reflex.try_execute("打开浏览器搜索学在西电网页")
+        assert r_b.matched and r_b.ok and not r_b.needs_speech and opened_urls and "bing.com/search" in opened_urls[-1]
+        r_4399 = runtime.reflex.try_execute("打开浏览器，打开4399")
+        assert r_4399.matched and r_4399.ok and not r_4399.needs_speech and "4399.com" in opened_urls[-1]
+        print(f"[PASS] Quiet compound browser reflex: {r_b.summary} + {r_4399.summary} (needs_speech=False)")
     finally:
         webbrowser.open = _orig_open
     print("[PASS] Dual-speed routing verified: local_reflex (<25ms) + Antigravity AI dispatch")

@@ -30,6 +30,13 @@ def list_audio_devices() -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
 def _resample_int16(samples: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
     if src_rate == dst_rate or samples.size == 0:
         return samples
+    # Anti-aliased integer decimation (e.g. 48kHz -> 16kHz = exact 3x boxcar average)
+    if src_rate > dst_rate and src_rate % dst_rate == 0:
+        factor = src_rate // dst_rate
+        n = (samples.size // factor) * factor
+        if n >= factor:
+            dec = samples[:n].astype(np.float32).reshape(-1, factor).mean(axis=1)
+            return np.clip(np.round(dec), -32768, 32767).astype(np.int16)
     out_len = max(1, int(round(samples.size * (dst_rate / float(src_rate)))))
     x_old = np.linspace(0.0, 1.0, samples.size, endpoint=False)
     x_new = np.linspace(0.0, 1.0, out_len, endpoint=False)
