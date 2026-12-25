@@ -1,0 +1,1 @@
+{"name":"skydive-mcp-app","private":true,"type":"module","dependencies":{"@modelcontextprotocol/ext-apps":"^2.2.0","esbuild":"^0.28.2"}}

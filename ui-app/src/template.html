@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SkyDive 语音助手 · Antigravity</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg-1: #ffffff;
+    --bg-2: #f8fafc;
+    --bg-3: #f1f5f9;
+    --bg-card: #ffffff;
+    --fg-1: #0f172a;
+    --fg-2: #475569;
+    --fg-3: #94a3b8;
+    --bd-1: #e2e8f0;
+    --bd-2: #cbd5e1;
+    --accent: #2563eb;
+    --accent-2: #7c3aed;
+    --accent-3: #db2777;
+    --ok: #059669;
+    --warn: #d97706;
+    --danger: #e11d48;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --shadow-md: 0 4px 14px rgba(37, 99, 235, 0.08);
+    font-family: var(--font-sans, "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: #ffffff;
+    color: var(--fg-1);
+    font-size: 13px;
+    line-height: 1.45;
+    overflow: hidden;
+  }
+
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    padding: 12px 14px;
+    gap: 10px;
+    background: #ffffff;
+  }
+
+  /* ---- Header ---- */
+  .header {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 10px 12px;
+    background: var(--bg-2);
+    border: 1px solid var(--bd-1);
+    border-radius: 14px;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .hero-orb {
+    --orb-energy: 0.18;
+    position: relative;
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+  }
+  .hero-orb::before {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    background: conic-gradient(from 0deg, #3b82f6, #06b6d4, #8b5cf6, #ec4899, #3b82f6);
+    filter: blur(7px);
+    opacity: calc(0.24 + var(--orb-energy) * 0.45);
+    animation: orb-spin 5s linear infinite;
+  }
+  .hero-orb[data-state="thinking"]::before,
+  .hero-orb[data-state="tool"]::before { animation-duration: 1.4s; }
+  .hero-orb[data-state="listening"]::before { animation-duration: 2.0s; }
+
+  .hero-orb svg {
+    position: relative;
+    width: 30px;
+    height: 30px;
+    transform: scale(calc(0.95 + var(--orb-energy) * 0.2));
+    transition: transform 90ms ease-out;
+    filter: drop-shadow(0 2px 6px rgba(59, 130, 246, 0.35));
+  }
+  @keyframes orb-spin { to { transform: rotate(360deg); } }
+
+  .header-info { flex: 1; min-width: 0; }
+  .title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .brand { font-weight: 700; font-size: 14px; letter-spacing: 0.2px; color: var(--fg-1); }
+  .ag-chip {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #eff6ff, #f5f3ff);
+    border: 1px solid #c7d2fe;
+    color: #4338ca;
+  }
+  .conn-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+    color: #047857;
+  }
+  .conn-badge.reconnecting {
+    background: #fffbeb;
+    border-color: #fde68a;
+    color: #b45309;
+  }
+  .conn-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #10b981;
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.22);
+  }
+  .conn-badge.reconnecting .conn-dot {
+    background: #f59e0b;
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.22);
+  }
+  .latency-badge {
+    font-size: 10px;
+    font-family: Consolas, monospace;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    color: #15803d;
+  }
+  .status-line {
+    font-size: 12px;
+    color: var(--fg-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 2px;
+  }
+
+  .wave-bars {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 24px;
+    padding: 0 2px;
+  }
+  .wave-bars span {
+    width: 3px;
+    height: 4px;
+    border-radius: 2px;
+    background: #cbd5e1;
+    transition: height 60ms linear, background 120ms ease;
+  }
+  .wave-bars span.hot {
+    background: linear-gradient(180deg, #3b82f6, #8b5cf6);
+  }
+
+  /* ---- Tabs ---- */
+  .tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    background: var(--bg-3);
+    padding: 4px;
+    border-radius: 10px;
+    border: 1px solid var(--bd-1);
+  }
+  .tab-btn {
+    border: none;
+    background: transparent;
+    color: var(--fg-2);
+    padding: 6px 10px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 140ms ease;
+  }
+  .tab-btn:hover { color: var(--fg-1); }
+  .tab-btn.active {
+    background: #ffffff;
+    color: var(--fg-1);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    gap: 10px;
+  }
+  .hidden { display: none !important; }
+
+  /* ---- Notice ---- */
+  .surface-notice {
+    font-size: 11px;
+    color: #92400e;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 10px;
+    padding: 7px 10px;
+  }
+
+  /* ---- Big Hold-to-Talk Button ---- */
+  .ptt-btn {
+    width: 100%;
+    border: 1px solid #bfdbfe;
+    border-radius: 14px;
+    padding: 13px 16px;
+    background: linear-gradient(135deg, #eff6ff 0%, #f5f3ff 55%, #fdf2f8 100%);
+    color: #1e3a8a;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    user-select: none;
+    touch-action: none;
+    box-shadow: var(--shadow-md);
+    transition: transform 100ms ease, background 150ms ease, border-color 150ms ease;
+  }
+  .ptt-btn:hover {
+    border-color: #60a5fa;
+    background: linear-gradient(135deg, #dbeafe 0%, #ede9fe 55%, #fce7f3 100%);
+  }
+  .ptt-btn:active, .ptt-btn.recording {
+    transform: scale(0.99);
+    background: linear-gradient(135deg, #d1fae5, #cffafe);
+    border-color: #10b981;
+    color: #065f46;
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+  }
+
+  /* ---- Quick Pills ---- */
+  .pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .pill {
+    border: 1px solid var(--bd-1);
+    background: #ffffff;
+    color: var(--fg-2);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    box-shadow: var(--shadow-sm);
+    transition: all 120ms ease;
+  }
+  .pill:hover {
+    color: var(--fg-1);
+    border-color: #93c5fd;
+    background: #f8fafc;
+  }
+  .pill-on {
+    background: #eff6ff;
+    border-color: #60a5fa;
+    color: #1d4ed8;
+  }
+  .pill-warn {
+    background: #fff1f2;
+    border-color: #fda4af;
+    color: #be123c;
+  }
+  .pill-stop {
+    margin-left: auto;
+    color: #e11d48;
+    border-color: #fecdd3;
+    background: #fff1f2;
+  }
+  .pill-stop:hover {
+    background: #ffe4e6;
+    border-color: #fb7185;
+    color: #be123c;
+  }
+
+  /* ---- Activity Feed ---- */
+  .feed-box {
+    flex: 1;
+    min-height: 90px;
+    overflow-y: auto;
+    background: var(--bg-2);
+    border: 1px solid var(--bd-1);
+    border-radius: 12px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .feed-empty {
+    color: var(--fg-3);
+    font-size: 12px;
+    text-align: center;
+    margin: auto;
+    max-width: 300px;
+  }
+  .feed-item {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    font-size: 12px;
+    word-break: break-word;
+    background: #ffffff;
+    border: 1px solid #f1f5f9;
+    border-radius: 8px;
+    padding: 6px 8px;
+  }
+  .feed-tag {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 5px;
+    flex-shrink: 0;
+  }
+  .tag-user { background: #e0f2fe; color: #0369a1; }
+  .tag-reflex { background: #dcfce7; color: #15803d; }
+  .tag-ag { background: #ede9fe; color: #6d28d9; }
+  .tag-ai { background: #fae8ff; color: #a21caf; }
+  .tag-sys { background: #f1f5f9; color: #475569; }
+  .feed-text { flex: 1; color: var(--fg-1); }
+  .feed-meta { font-size: 10px; font-family: Consolas, monospace; color: var(--fg-3); flex-shrink: 0; }
+
+  /* ---- Text Command Row ---- */
+  .cmd-row {
+    display: flex;
+    gap: 6px;
+  }
+  .cmd-input {
+    flex: 1;
+    background: #ffffff;
+    color: var(--fg-1);
+    border: 1px solid var(--bd-2);
+    border-radius: 10px;
+    padding: 8px 11px;
+    font-size: 12px;
+    outline: none;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  .cmd-input::placeholder { color: var(--fg-3); }
+  .cmd-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  }
+  .cmd-send {
+    border: none;
+    border-radius: 10px;
+    padding: 0 15px;
+    background: #2563eb;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 120ms ease;
+  }
+  .cmd-send:hover { background: #1d4ed8; }
+
+  /* ---- Settings Panel ---- */
+  .settings-scroll {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-right: 2px;
+  }
+  .card {
+    background: var(--bg-2);
+    border: 1px solid var(--bd-1);
+    border-radius: 12px;
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .card-title {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--fg-2);
+    letter-spacing: 0.3px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .locked-badge {
+    font-size: 10px;
+    font-weight: 600;
+    color: #047857;
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+    padding: 1px 7px;
+    border-radius: 999px;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .field label { font-size: 11px; color: var(--fg-2); font-weight: 500; }
+  .field-row { display: flex; gap: 6px; align-items: center; }
+
+  select {
+    width: 100%;
+    background: #ffffff;
+    color: var(--fg-1);
+    border: 1px solid var(--bd-2);
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 12px;
+    outline: none;
+  }
+  select:focus { border-color: var(--accent); }
+  select:disabled {
+    background: #f1f5f9;
+    color: #334155;
+    cursor: not-allowed;
+  }
+  .btn-preview {
+    flex-shrink: 0;
+    border: 1px solid #93c5fd;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 120ms ease;
+  }
+  .btn-preview:hover {
+    background: #dbeafe;
+    border-color: #60a5fa;
+  }
+  .btn-capture {
+    flex-shrink: 0;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    border-radius: 8px;
+    padding: 6px 11px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 120ms ease;
+  }
+  .btn-capture:hover {
+    background: #f1f5f9;
+    border-color: #94a3b8;
+  }
+  .btn-capture.capturing {
+    border-color: #ef4444;
+    background: #fef2f2;
+    color: #b91c1c;
+    animation: pulse-rec 1.1s infinite;
+  }
+  .hint { font-size: 11px; color: var(--fg-2); }
+  .preview-status { font-size: 11px; color: #2563eb; min-height: 15px; font-weight: 500; }
+
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--fg-1);
+    cursor: pointer;
+  }
+  .toggle-row input { width: 15px; height: 15px; accent-color: #2563eb; cursor: pointer; }
+
+  .save-toast {
+    text-align: center;
+    font-size: 11px;
+    font-weight: 600;
+    color: #059669;
+    height: 16px;
+    opacity: 0;
+    transition: opacity 200ms ease;
+  }
+  .save-toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Header -->
+  <div class="header">
+    <div id="hero-orb" class="hero-orb" data-state="ready">
+      <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="gGem" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#2563eb" />
+            <stop offset="48%" stop-color="#7c3aed" />
+            <stop offset="100%" stop-color="#ec4899" />
+          </linearGradient>
+        </defs>
+        <path d="M24 2C25.5 14.5 33.5 22.5 46 24C33.5 25.5 25.5 33.5 24 46C22.5 33.5 14.5 25.5 2 24C14.5 22.5 22.5 14.5 24 2Z" fill="url(#gGem)" />
+      </svg>
+    </div>
+    <div class="header-info">
+      <div class="title-row">
+        <span class="brand">SkyDive 语音</span>
+        <span class="ag-chip">✦ Antigravity 专属</span>
+        <span id="conn-badge" class="conn-badge"><i class="conn-dot"></i><span id="conn-label">常驻在线</span></span>
+        <span id="latency-badge" class="latency-badge hidden"></span>
+      </div>
+      <div id="status-text" class="status-line">就绪 · 正在同步状态...</div>
+    </div>
+    <div id="wave-bars" class="wave-bars" aria-hidden="true">
+      <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+    </div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="tabs">
+    <button id="tab-btn-control" class="tab-btn active" type="button">🎙 语音控制</button>
+    <button id="tab-btn-settings" class="tab-btn" type="button">⚙ 设置 (Antigravity)</button>
+  </div>
+
+  <!-- Control Panel -->
+  <div id="panel-control" class="panel">
+    <div id="surface-notice" class="surface-notice hidden">
+      当前页面未绑定对话（全局视图）：简单桌面指令仍可本地 &lt;25ms 秒级执行；复杂多步任务请在 Antigravity 对话右侧栏「+」中打开 <b>SkyDive 语音</b> 以直连反重力对话。
+    </div>
+
+    <button id="ptt-btn" class="ptt-btn" type="button">
+      <span>🎤</span>
+      <span id="ptt-label">按住说话 (全局热键 RightAlt / F8)</span>
+    </button>
+
+    <div class="pill-row">
+      <button id="pill-voice-mode" class="pill" type="button">🎙 按住说话</button>
+      <button id="pill-orb-mode" class="pill pill-on" type="button">✦ 顶部流光:常驻</button>
+      <button id="pill-mute" class="pill" type="button">🔊 语音播报</button>
+      <button id="pill-stop" class="pill pill-stop" type="button">⏹ 打断</button>
+    </div>
+
+    <div id="feed-list" class="feed-box"></div>
+
+    <div class="cmd-row">
+      <input id="cmd-input" class="cmd-input" type="text" placeholder="也可直接输入指令，回车极速执行或交给 Antigravity..." />
+      <button id="cmd-send" class="cmd-send" type="button">执行</button>
+    </div>
+  </div>
+
+  <!-- Settings Panel (Strictly Antigravity-Only AI!) -->
+  <div id="panel-settings" class="panel hidden">
+    <div class="settings-scroll">
+      <div class="card">
+        <div class="card-title">
+          <span>AI 引擎</span>
+          <span class="locked-badge">✓ 仅使用反重力额度 · 免 API Key</span>
+        </div>
+        <div class="field">
+          <select id="set-ai-engine" disabled>
+            <option value="antigravity" selected>Antigravity（反重力内置 AI · 唯一引擎）</option>
+          </select>
+          <div class="hint">已锁定仅使用 Antigravity 桌面端内置 AI，常驻直连不中断，不调用任何外部付费 API。</div>
+        </div>
+        <label class="toggle-row">
+          <span>⚡ 简单指令本地毫秒直达 (&lt;25ms，不占反重力额度)</span>
+          <input id="set-reflex" type="checkbox" checked />
+        </label>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>语音播报与音色预听</span></div>
+        <div class="field">
+          <label for="set-voice">中文神经音色（免费自带，支持本地缓存秒播）</label>
+          <div class="field-row">
+            <select id="set-voice"></select>
+            <button id="btn-preview-voice" class="btn-preview" type="button">▶ 试听</button>
+          </div>
+          <div id="preview-status" class="preview-status"></div>
+        </div>
+        <div class="field">
+          <label for="set-rate">播报语速</label>
+          <select id="set-rate">
+            <option value="+0%">标准语速</option>
+            <option value="+12%">流畅稍快 (+12% · 推荐)</option>
+            <option value="+22%">极速响应 (+22%)</option>
+          </select>
+        </div>
+        <label class="toggle-row">
+          <span>静音（仅文字/动作，不播报语音）</span>
+          <input id="set-muted" type="checkbox" />
+        </label>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>交互与热键</span></div>
+        <div class="field">
+          <label for="set-ptt-preset">按住说话全局热键（修改后立即生效，无需重启）</label>
+          <div class="field-row">
+            <select id="set-ptt-preset"></select>
+            <button id="btn-capture-ptt" class="btn-capture" type="button">🎯 录入按键</button>
+          </div>
+          <div id="ptt-capture-status" class="preview-status"></div>
+        </div>
+        <div class="field">
+          <label for="set-voice-mode">语音触发方式</label>
+          <select id="set-voice-mode">
+            <option value="ptt">按住说话 (按住热键说话，松手立刻执行)</option>
+            <option value="handsfree">自由对话 (F9 切换，开口自动识别断句)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="set-orb-mode">屏幕中间偏上 Gemini 流光动效</label>
+          <select id="set-orb-mode">
+            <option value="always">常驻屏幕顶部居中流光（推荐）</option>
+            <option value="active">交互时自动浮现（平时隐藏）</option>
+            <option value="off">关闭桌面流光动效</option>
+          </select>
+        </div>
+        <label class="toggle-row">
+          <span>允许 AI 点击与视觉反馈</span>
+          <input id="set-overlay" type="checkbox" checked />
+        </label>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>音频设备</span></div>
+        <div class="field">
+          <label for="set-in-dev">麦克风</label>
+          <select id="set-in-dev"></select>
+        </div>
+        <div class="field">
+          <label for="set-out-dev">扬声器 / 耳机</label>
+          <select id="set-out-dev"></select>
+        </div>
+        <div id="hotkey-footer-hint" class="hint">全局热键：按住 <b>右Alt / F8</b> 说话 · <b>F9</b> 切自由对话 · <b>Esc</b> 立即打断播报</div>
+      </div>
+    </div>
+    <div id="save-toast" class="save-toast"></div>
+  </div>
+</div>
+<!-- INLINE_BUNDLE -->
+</body>
+</html>

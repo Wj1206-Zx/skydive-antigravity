@@ -1,0 +1,12 @@
+{
+  "name": "skydive",
+  "displayName": "SkyDive-Antigravity 语音助手",
+  "description": "Antigravity 专属 Windows 极速语音桌面控制插件：本地毫秒反射 + 实时天气直查 + Antigravity 内置 AI 深度操控 + 顶部 Gemini 流光动效 + 10 种中文音色试听与自定义热键（免外部 API Key）。",
+  "version": "1.2.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 SkyDive 语音控制面板",
+    "把电脑音量调到 30 并帮我打开记事本",
+    "看看我屏幕上现在显示什么并语音告诉我"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "skydive": {
+      "command": "D:/dev/skydive/.venv/Scripts/python.exe",
+      "args": [
+        "D:/dev/skydive/skydive/mcp_server.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "SKYDIVE_APP_HTML": "D:/dev/skydive/skydive/mcp_app_dist/index.html"
+      }
+    }
+  }
+}
